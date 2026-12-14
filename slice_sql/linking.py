@@ -65,7 +65,12 @@ def make_encoder(name):
     from sentence_transformers import SentenceTransformer
 
     model = SentenceTransformer(name, device="cpu")
-    return lambda texts: model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+
+    def encode(texts):
+        return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+
+    encode.cache_key = str(name)
+    return encode
 
 
 class Linker:

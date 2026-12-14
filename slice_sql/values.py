@@ -9,6 +9,7 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+import numpy as np
 from datasketch import MinHash, MinHashLSH
 from rapidfuzz.distance import Levenshtein
 
@@ -140,10 +141,21 @@ class ValueIndex:
         if encoder:
             with closing(connect(self.file)) as conn:
                 self.small = conn.execute(
-                    "SELECT t,c,value FROM terms JOIN small ON small.id=terms.rowid"
+                    "SELECT t,c,value FROM terms JOIN small ON small.id=terms.rowid ORDER BY terms.rowid"
                 ).fetchall()
             if self.small:
-                self.vectors = encoder([v for _, _, v in self.small])
+                values = [v for _, _, v in self.small]
+                model_key = getattr(encoder, "cache_key", None)
+                signature = sha256(repr((model_key, values)).encode()).hexdigest()
+                path = cache / (signature + ".npy")
+                if model_key and path.is_file():
+                    self.vectors = np.load(path, allow_pickle=False)
+                else:
+                    self.vectors = encoder(values)
+                    if model_key:
+                        tmp = cache / (uuid4().hex + ".npy")
+                        np.save(tmp, self.vectors, allow_pickle=False)
+                        tmp.replace(path)
 
     def search(self, question, extra=(), max_per_column=3):
         keys = keywords(question, extra)
