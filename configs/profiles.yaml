@@ -1,0 +1,11 @@
+# Unspecified options inherit the full pipeline.
+full: {}
+b0: {few_shot: false, linking: false, values: false, candidates: 1, rounds: 0}
+b1: {linking: false, values: false, candidates: 1, rounds: 0}
+no_a: {linking: false}
+no_b: {values: false}
+no_c: {candidates: 1, rounds: 0}
+repair_only: {candidates: 1}
+vote_only: {rounds: 0}
+no_paths: {paths: false}
+no_inferred: {infer: false}
