@@ -1,0 +1,8 @@
+[
+  {"question":"How many employees work in Paris?","query":"SELECT COUNT(*) FROM employees WHERE city='Paris'"},
+  {"question":"List the books by Ada.","query":"SELECT title FROM books WHERE author='Ada'"},
+  {"question":"How many customers purchased tea?","query":"SELECT COUNT(DISTINCT p.customer_id) FROM purchases AS p JOIN items AS i ON i.id=p.item_id WHERE i.name='tea'"},
+  {"question":"Which staff are in the IT department?","query":"SELECT s.name FROM staff AS s JOIN departments AS d ON s.dept_id=d.id WHERE d.name='IT'"},
+  {"question":"How many orders per region?","query":"SELECT region, COUNT(*) FROM orders GROUP BY region"},
+  {"question":"Which products have no sales?","query":"SELECT name FROM products WHERE id NOT IN (SELECT product_id FROM sales)"}
+]
