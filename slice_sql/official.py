@@ -5,9 +5,10 @@ import importlib.util
 import json
 import sys
 from hashlib import sha256
-from math import sqrt
+from math import isfinite, sqrt
 from pathlib import Path
 from statistics import mean
+from time import perf_counter
 from types import SimpleNamespace
 
 import httpx
@@ -78,12 +79,23 @@ def score(run, root, fetch=False, iterations=100):
     if dataset == "bird":
         ex = load_tool(folder, "evaluation.py", fetch)
         ves = load_tool(folder, "evaluation_ves.py", fetch)
+        # Keep the pinned SQL timing loop, but avoid zero-length measurements
+        # from Windows' wall clock. Only this module sees the replacement.
+        ves.time = SimpleNamespace(time=perf_counter)
+        failed = []
         for i, db, pred, gold in rows:
             ok = ex.execute_model(pred, gold, db, i, 30)["res"]
             ratio = ves.execute_model(pred, gold, db, i, iterations, 30)["time_ratio"] if ok else 0
-            scores.append({"index": i, "match": ok, "efficiency": sqrt(ratio)})
+            if ok and (ratio <= 0 or not isfinite(ratio)):
+                failed.append(i)
+                efficiency = None
+            else:
+                efficiency = sqrt(ratio)
+            scores.append({"index": i, "match": ok, "efficiency": efficiency})
         report = {
-            "ves_percent": 100 * mean(r["efficiency"] for r in scores),
+            "ves_percent": None if failed else 100 * mean(r["efficiency"] for r in scores),
+            "ves_clock": "time.perf_counter",
+            "ves_failed_ids": failed,
             "iterations": iterations,
         }
     else:

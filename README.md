@@ -81,6 +81,7 @@ python local_demo.py matrix --profiles b1 full b0 no_a no_b no_c repair_only vot
 
 - metrics.json 给出单库 local_ex、耗时、调用和 Token 数、检索诊断与修复情况。预测失败计错，标准 SQL 超限或失败时单列为 unscored。Spider 本地比较保留重复行，按标准查询的排序要求比较，BIRD 使用行集合。基于语法树提取的列指标对嵌套别名和通配符是近似值。修复为可执行不保证答案正确。
 - 使用上游评测函数时，下面的命令只读入已保存的预测。加 `--fetch` 可下载缺少的脚本并验证 SHA256。结果写入 upstream.json，EX 按 0 到 1 记录。BIRD VES 使用百分制，受环境负载影响。Spider 不回填标准值，保留 DISTINCT。若有蒸馏库可以设置相应的 --db-root。
+- BIRD 效率计时使用 `time.perf_counter`。本机 Python 3.11 的系统时钟对短查询会记录零耗时。封装只替换已加载的 VES 模块中的计时器，保留上游循环、过滤和计分公式。若匹配的查询计时失败，`ves_failed_ids` 列出题号，`ves_percent` 留空，EX 仍有效。
 - `compare` 对评分有效的配对题目计算 McNemar 精确检验和 10,000 次配对 bootstrap 的 95% 置信区间。小样本只用于功能检查。
 
 ```powershell
