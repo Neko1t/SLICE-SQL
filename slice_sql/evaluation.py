@@ -14,6 +14,7 @@ import numpy as np
 
 from .data import load_cases
 from .execution import execute
+from .metrics import diagnostics, retrieval_scores
 
 VALID = ("OK", "EMPTY")
 
@@ -48,6 +49,7 @@ def _record(pipe, case, dataset):
         correct=correct,
         gold_status=ref.status,
         returned_rows=len(rows),
+        retrieval=retrieval_scores(trace, case.gold, pipe.schema),
     )
     return trace
 
@@ -64,6 +66,7 @@ def summarize(traces):
     repairs = [c for c in candidates if len(c["history"]) > 1]
     return {
         "total": len(traces),
+        **diagnostics(traces),
         "unscored": len(traces) - len(scored),
         "local_ex": mean(scored) if scored else None,
         "valid_rate": mean(r["valid"] for r in traces),
@@ -102,7 +105,22 @@ def _export(out, dataset, cases, traces):
         (out / "pred.sql").write_text(
             "".join(" ".join(safe_sql(r).splitlines()) + "\n" for r in traces), encoding="utf8"
         )
-    (out / "gold.sql").write_text(
+    if dataset == "bird":
+        _dump(
+            out / "dev.json",
+            [
+                {
+                    "question_id": c.index,
+                    "difficulty": c.difficulty,
+                    "db_id": c.db_id,
+                    "question": c.task.question,
+                    "evidence": c.task.evidence,
+                    "SQL": c.gold,
+                }
+                for c in cases
+            ],
+        )
+    (out / ("dev_gold.sql" if dataset == "bird" else "gold.sql")).write_text(
         "".join(" ".join(c.gold.splitlines()) + "\t" + c.db_id + "\n" for c in cases),
         encoding="utf8",
     )

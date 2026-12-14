@@ -38,7 +38,10 @@ def write_json(path, data):
 
 def parser():
     p = argparse.ArgumentParser(description="SLICE-SQL on SQLite")
-    p.add_argument("command", choices=["ask", "prepare", "eval"], default="ask", nargs="?")
+    p.add_argument(
+        "command", choices=["ask", "prepare", "eval", "compare"], default="ask", nargs="?"
+    )
+    p.add_argument("--runs", type=Path, nargs="+")
     p.add_argument("--questions", type=Path)
     p.add_argument("--db-root", type=Path)
     p.add_argument("--take", type=int)
@@ -121,6 +124,16 @@ def display(trace):
 
 
 def run(args):
+    if args.command == "compare":
+        from .metrics import compare
+
+        if not args.runs or len(args.runs) < 2:
+            raise ValueError("Use --runs BASE_DIR RUN_DIR [RUN_DIR ...]")
+        rows = compare(args.runs)
+        print(json.dumps(rows, indent=2))
+        if args.output:
+            write_json(args.output, rows)
+        return 0
     with httpx.Client(timeout=180, trust_env=False) as http:
         pipe = build(args, http)
         if args.command == "eval":

@@ -48,6 +48,9 @@ def test_cli_resume_export_and_metrics(db, tmp_path, monkeypatch, dataset):
         str(out),
     ]
     assert main(argv) == 0
+    from slice_sql.metrics import compare
+
+    assert compare([out, out])[1]["difference"] == 0
     summary = json.loads((out / "metrics.json").read_text())
     assert summary["local_ex"] == 0.5
     assert summary["valid_rate"] == 1 and summary["mean_tokens"] == 8
