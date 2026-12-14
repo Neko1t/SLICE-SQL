@@ -92,6 +92,12 @@ python -m slice_sql.report results/my-demo.json --runs results/new-spider result
 
 ## 本机实测
 
+**[100 题对比报告](docs/pilot100.md)** · [逐题分数](docs/pilot100-scores.csv) · [复现步骤和演示](docs/pilot-runbook.md)
+
+Spider 和 BIRD 各随机抽取 50 题，B0 答对 69 题，B1 和 Full 各答对 70 题。Full 相比 B1 在 Spider 少答对 3 题，在 BIRD 多答对 3 题，可执行率从 89% 提升至 99%。对 Full 的同批候选做回放，首条初稿答对 61 题，修复加投票后答对 70 题。完整结果、成本和统计限制见报告。
+
+### 早期运行检查
+
 使用 Qwen2.5-Coder-7B-Instruct Q4_K_M，full 加载 BGE。以下是开发期间查看过的前缀样例，不能作为独立验证集上的最终成绩。表内每格为答对题数和平均总 Token 数。三组运行的本地 EX 均与上游函数输出一致。
 
 | 小样本 | b0 | b1 | full |

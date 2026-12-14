@@ -40,13 +40,16 @@ foreach ($d in "spider", "bird") {
 & $py -m slice_sql.study results/pilot100/spider results/pilot100/bird --output results/pilot100
 & $py -m slice_sql.study_report results/pilot100/spider results/pilot100/bird --output results/pilot100/report.html
 & $py -m slice_sql.report results/pilot100/spider/full --index 13 --questions data/spider/dev.json --db-root data/spider/database --output results/pilot100/spider-13.html
+& $py -m slice_sql.report results/pilot100/bird/full --index 1330 --questions data/bird/dev.json --db-root data/bird/dev_databases --output results/pilot100/bird-1330.html
 ```
 
-- `study.json` 包含按数据集与合并统计，`scores.csv` 只导出题号、评分、耗时和用量。两份 HTML 含问题和生成的 SQL，请留在本地。
+- `study.json` 包含按数据集与合并统计，`scores.csv` 只导出题号、评分、耗时和用量。HTML 含问题和生成的 SQL，请留在本地。
 - `replay.json` 复用 Full 的模型输出，按同一题的首条初稿、首条修复结果、初始候选投票、最终投票分别计分。首条与投票之间还改变了参与的候选数量。回放只评价固定候选上的选择效果，不能替代独立重跑各消融组的延迟或费用测量。
 - 评测阶段才使用标准答案。每条查询限制 30 秒和 10,000 行。超限或无效预测导出为必定失败的占位查询。Spider 在原库上调用上游比较函数，没有额外蒸馏库。BIRD 另对匹配结果按上游公式重复计时 100 轮。本机封装将计时源改用高精度的单调时钟，记录在 `upstream.json` 中。
 
 ## 课堂演示
+
+推荐从 `bird-1330.html` 开始。所问的学院名称保存在专业表的一个字段中，模型最初却多次生成并不存在的表或字段。展开候选 3 可以看到两次结构错误，第二次修复才获得匹配结果。五条初稿都执行失败，修复后五个结果一致。这是本次 100 题中，相比只投票，加入修复后独有的一道新增答对题。
 
 打开本地 `spider-13.html`。这一题要找年龄高于平均值的歌手所唱的歌曲。先指出 5 次生成去重后留下 3 条不同的 SQL，再展开候选 3 和候选 5。两条都引用了不存在的字段，首次执行状态为 SCHEMA。
 
