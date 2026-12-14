@@ -1,5 +1,6 @@
 """Module A. Score columns, then reconnect the chosen tables via foreign keys."""
 
+import re
 from contextlib import closing
 
 import networkx as nx
@@ -127,6 +128,15 @@ class Linker:
                 t: set(sorted(tables[t], key=lambda c: -rank[t, c])[:top_columns])
                 for t in sorted(tables, key=lambda t: -table_score(t))[:top_tables]
             }
+            # Evidence can quote a required operand even when its similarity is low.
+            quoted = {s.casefold() for s in re.findall(r'[`"]([^`"]+)[`"]', text)}
+            words = " " + " ".join(tokens(text)) + " "
+            for t, c in self.columns:
+                label = " ".join(tokens(c))
+                if c.casefold() in quoted:
+                    keep.setdefault(t, set()).add(c)
+                elif t in keep and len(label) >= 3 and f" {label} " in words:
+                    keep[t].add(c)
         joins = []
         if paths:
             for component in nx.connected_components(self.graph):
