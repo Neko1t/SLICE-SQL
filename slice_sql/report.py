@@ -10,6 +10,10 @@ def h(value):
     return escape(str(value))
 
 
+def quantity(n, unit):
+    return f"{int(n)} {unit}" + ("" if int(n) == 1 else "s")
+
+
 def load(path):
     return json.loads(path.read_text(encoding="utf8"))
 
@@ -23,17 +27,19 @@ def comparison(runs):
         metrics = load(run / "metrics.json")
         ex = metrics["local_ex"]
         rate = "N/A" if ex is None else f"{ex:.1%}"
+        scored = metrics["total"] - metrics["unscored"]
+        correct = f"{round(ex * scored)} of {scored}" if ex is not None else "N/A"
         tokens = metrics["mean_tokens"]
         count = "N/A" if tokens is None else f"{tokens:,.0f}"
         profile = meta["profile"] + (" + embeddings" if meta["embedding"] else "")
         rows.append(f"""<tr><td>{h(meta["dataset"].upper())}</td><td>{h(profile)}</td>
-        <td>{h(meta["model"])}</td><td>{metrics["total"] - metrics["unscored"]}/{metrics["total"]}</td>
+        <td>{h(meta["model"])}</td><td>{correct}</td>
         <td><meter min="0" max="1" value="{float(ex or 0)}"></meter> {rate}</td>
         <td>{count}</td><td>{float(metrics["mean_seconds"]):.1f}s</td></tr>""")
     return f"""<section><h2>Execution checks on saved runs</h2>
     <p>Local EX compares results on the supplied databases. Small samples only test the pipeline.
     Tokens and online time are averages per question.</p>
-    <div class="scroll"><table><thead><tr><th>Dataset</th><th>Profile</th><th>Model</th><th>Scored</th>
+    <div class="scroll"><table><thead><tr><th>Dataset</th><th>Profile</th><th>Model</th><th>Correct of scored</th>
     <th>Local EX</th><th>Tokens</th><th>Time</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div></section>"""
 
 
@@ -55,7 +61,7 @@ def render(trace, runs=()):
         )
         label = "Selected" if trace["winner"] == item["index"] else "Candidate"
         candidates.append(f"""<details><summary>{label} #{int(item["index"]) + 1}
-            <span>{len(history) - 1} repairs &nbsp; / &nbsp; {int(item["votes"])} votes</span></summary>{steps}</details>""")
+            <span>{quantity(len(history) - 1, "repair")} &nbsp; / &nbsp; {quantity(item["votes"], "vote")}</span></summary>{steps}</details>""")
     generated = sum(c["stage"] == "generate" for c in trace["calls"])
     result = json.dumps(trace["rows"][:10], ensure_ascii=False)
     if len(trace["rows"]) == 1 and len(trace["rows"][0]) == 1:
@@ -79,7 +85,7 @@ def render(trace, runs=()):
     summary span,small{{color:#4f696c}}.error{{color:#984025}}footer{{padding:24px 0 50px}}meter{{width:74px;vertical-align:middle}}
     @media(max-width:760px){{.split{{display:block}}nav span,summary span{{display:block;float:none}}}}
     </style><header><article><nav>SLICE-SQL &nbsp; / &nbsp; SAVED QUERY <span>{h(trace["model"])}</span></nav>
-    <h1>{h(trace["question"])}</h1><strong>{h(result)}</strong> &nbsp; {h(trace["status"])} &nbsp; · &nbsp; {len(trace["rows"])} rows, up to 10 shown
+    <h1>{h(trace["question"])}</h1><strong>{h(result)}</strong> &nbsp; {h(trace["status"])} &nbsp; · &nbsp; {quantity(len(trace["rows"]), "row")}, up to 10 shown
     </article></header><main><div class="split">
     <section><h2>A. Selected schema</h2>{columns}{joins}</section>
     <section><h2>B. Matched values</h2><div class="scroll"><table><tr><th>Question</th><th>Column</th><th>Value</th></tr>

@@ -44,3 +44,5 @@ def test_offline_report_escapes_values_and_shows_repairs(tmp_path):
     assert "<script>" not in html and "&lt;script&gt;" in html
     assert "SELECT typo" in html and "no such column" in html and "SELECT 2" in html
     assert "25.0%" in html and "bird" in html.lower()
+    assert "1 row," in html and "1 repair " in html and "1 vote<" in html
+    assert "1 of 4" in html
