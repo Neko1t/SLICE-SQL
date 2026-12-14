@@ -38,7 +38,11 @@ def write_json(path, data):
 
 def parser():
     p = argparse.ArgumentParser(description="SLICE-SQL on SQLite")
-    p.add_argument("command", choices=["ask", "prepare"], default="ask", nargs="?")
+    p.add_argument("command", choices=["ask", "prepare", "eval"], default="ask", nargs="?")
+    p.add_argument("--questions", type=Path)
+    p.add_argument("--db-root", type=Path)
+    p.add_argument("--take", type=int)
+    p.add_argument("--sample-seed", type=int)
     p.add_argument("--question", default=QUESTION)
     p.add_argument("--evidence", default="")
     p.add_argument(
@@ -119,6 +123,11 @@ def display(trace):
 def run(args):
     with httpx.Client(timeout=180, trust_env=False) as http:
         pipe = build(args, http)
+        if args.command == "eval":
+            from .evaluation import evaluate
+
+            evaluate(pipe, args)
+            return 0
         db = args.db or school(args.cache)
         if args.command == "prepare":
             start = perf_counter()
