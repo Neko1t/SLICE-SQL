@@ -185,6 +185,12 @@ wheels = [
 ]
 
 [[package]]
+name = "func-timeout"
+version = "4.3.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/0d/bf0567477f7281d9a3926c582bfef21bff7498fc0ffd3e9de21811896a0b/func_timeout-4.3.5.tar.gz", hash = "sha256:74cd3c428ec94f4edfba81f9b2f14904846d5ffccc27c92433b8b5939b5575dd", size = 44264, upload-time = "2019-08-19T21:32:07.43Z" }
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1826,6 +1832,11 @@ dependencies = [
 embeddings = [
     { name = "sentence-transformers" },
 ]
+official = [
+    { name = "func-timeout" },
+    { name = "sqlparse" },
+    { name = "tqdm" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1836,6 +1847,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "datasketch", specifier = ">=1.6,<2" },
+    { name = "func-timeout", marker = "extra == 'official'", specifier = ">=4.3.5" },
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "networkx", specifier = ">=3.4,<4" },
     { name = "numpy", specifier = ">=1.26,<3" },
@@ -1845,8 +1857,10 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.12,<2" },
     { name = "sentence-transformers", marker = "extra == 'embeddings'", specifier = ">=3,<6" },
     { name = "sqlglot", specifier = ">=26,<31" },
+    { name = "sqlparse", marker = "extra == 'official'", specifier = ">=0.6.1" },
+    { name = "tqdm", marker = "extra == 'official'", specifier = ">=4.70.1" },
 ]
-provides-extras = ["embeddings"]
+provides-extras = ["embeddings", "official"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1861,6 +1875,15 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e8/3e/18eab3186c09bb3959a9b0ce630f6b3333de266f25bbec7500b7ce60c2cf/sqlglot-30.40.0.tar.gz", hash = "sha256:89be7ff89628da0e61a9ed14fa44df987ec79fab21111acf5b8890721dddc538", size = 6359477, upload-time = "2026-12-10T03:54:25.388Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/50/d7/085597b003ca97e84a0471606de5238fbf1e29550f17dcac80aec693367f/sqlglot-30.40.0-py3-none-any.whl", hash = "sha256:508b8a662e360206b1c5559fba2576f081603a54248db888b623f4d8f89b5617", size = 878426, upload-time = "2026-12-10T03:54:22.902Z" },
+]
+
+[[package]]
+name = "sqlparse"
+version = "0.6.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7e/e0/361c764ea58cc1a75f7b4b424a74b08449db8bfa5e9199c7275999fdd1b9/sqlparse-0.6.1.tar.gz", hash = "sha256:ca722573f848ff2d30e40ea30f53a104b7dea7635ea9285891263eb2c58fb6e7", size = 182236, upload-time = "2026-11-01T18:06:45.951Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/df/ff/2fee788e82e75be8f210c65c5d103bf44c880e3769c884652a4cd911b8ba/sqlparse-0.6.1-py3-none-any.whl", hash = "sha256:3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f", size = 51200, upload-time = "2026-11-01T18:06:47.434Z" },
 ]
 
 [[package]]
