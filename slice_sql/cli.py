@@ -37,7 +37,7 @@ def write_json(path, data):
 
 
 def parser():
-    p = argparse.ArgumentParser(description="SLICE-SQL on SQLite")
+    p = argparse.ArgumentParser(description="SLICE-SQL on SQLite", allow_abbrev=False)
     p.add_argument(
         "command", choices=["ask", "prepare", "eval", "compare"], default="ask", nargs="?"
     )
@@ -163,9 +163,10 @@ def run(args):
         return 0 if trace["status"] in ("OK", "EMPTY") else 1
 
 
-def main(argv=None):
+def main(argv=None, *, local_model=None):
     p = parser()
     args = p.parse_args(argv)
+    args.local_model = local_model
     try:
         return run(args)
     except (

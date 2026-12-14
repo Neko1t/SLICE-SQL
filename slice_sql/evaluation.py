@@ -181,13 +181,19 @@ def evaluate(pipe, args):
         "model": args.model,
         "backend": args.backend,
         "host": endpoint.hostname,
-        "port": endpoint.port,
+        "port": endpoint.port if args.local_model is None else None,
         "logprobs": args.logprobs,
         "embedding": args.embedding,
         "config": asdict(pipe.cfg),
         "profile": args.profile,
     }
     file = out / "manifest.json"
+    if args.local_model is not None:
+        manifest["local_model"] = [
+            str(args.local_model),
+            args.local_model.stat().st_size,
+            args.local_model.stat().st_mtime_ns,
+        ]
     if file.exists() and json.loads(file.read_text(encoding="utf8")) != manifest:
         raise ValueError("Run settings or data changed. Choose a new output directory.")
     if not file.exists() and any(folder.iterdir()):
