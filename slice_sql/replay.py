@@ -65,6 +65,23 @@ def _case(case, trace, meta):
     }
 
 
+def saved_cases(run, questions, root, meta, index=None):
+    if _hash(questions) != meta["questions"]:
+        raise ValueError("Use the original questions file")
+    if index is not None and index not in meta["ids"]:
+        raise ValueError("Index outside the run sample")
+    data = list(load_cases(questions, root, meta["dataset"]))
+    for i in meta["ids"] if index is None else [index]:
+        case = data[i]
+        stat = case.task.db.stat()
+        if meta["databases"].get(str(case.task.db)) != [stat.st_size, stat.st_mtime_ns]:
+            raise ValueError("Database version mismatch")
+        trace = json.loads((run / "traces" / f"{i:06}.json").read_text(encoding="utf8"))
+        if (trace["index"], trace["db"], trace["question"]) != (i, case.db_id, case.task.question):
+            raise ValueError("Saved question mismatch")
+        yield case, trace
+
+
 def replay(run: Path, questions: Path, root: Path):
     meta = json.loads((run / "manifest.json").read_text(encoding="utf8"))
     if (
@@ -73,19 +90,7 @@ def replay(run: Path, questions: Path, root: Path):
         or not meta["config"]["rounds"]
     ):
         raise ValueError("Use a full run with repair and voting enabled")
-    if _hash(questions) != meta["questions"]:
-        raise ValueError("Use the original questions file")
-    data = list(load_cases(questions, root, meta["dataset"]))
-    rows = []
-    for i in meta["ids"]:
-        case = data[i]
-        stat = case.task.db.stat()
-        if meta["databases"].get(str(case.task.db)) != [stat.st_size, stat.st_mtime_ns]:
-            raise ValueError("Database version mismatch")
-        trace = json.loads((run / "traces" / f"{i:06}.json").read_text(encoding="utf8"))
-        if (trace["index"], trace["db"], trace["question"]) != (i, case.db_id, case.task.question):
-            raise ValueError("Saved question mismatch")
-        rows.append(_case(case, trace, meta))
+    rows = [_case(case, trace, meta) for case, trace in saved_cases(run, questions, root, meta)]
 
     scored = [row for row in rows if row["full"] is not None]
     scores = {key: [row[key] for row in scored] for key in PROFILES}

@@ -18,6 +18,43 @@ def load(path):
     return json.loads(path.read_text(encoding="utf8"))
 
 
+def evaluation_trace(run, index, questions, root):
+    from .evaluation import VALID, equal
+    from .execution import execute
+    from .replay import saved_cases
+
+    meta = load(run / "manifest.json")
+    case, trace = next(saved_cases(run, questions, root, meta, index))
+    cfg = meta["config"]
+
+    def check(sql):
+        return execute(case.task.db, sql, cfg["timeout"], cfg["limit"])
+
+    gold = check(case.gold)
+    if gold.status != trace["gold_status"]:
+        raise ValueError("Gold execution mismatch")
+    for candidate in trace["candidates"]:
+        for step in candidate["history"]:
+            out = check(step["sql"])
+            if (out.status, len(out.rows)) != (step["status"], step["rows"]):
+                raise ValueError("Saved SQL execution mismatch")
+            match = None
+            if gold.status in VALID:
+                match = out.status in VALID and equal(
+                    out.rows, gold.rows, gold.ordered, meta["dataset"]
+                )
+            if match is not None and out.status in VALID:
+                step["verdict"] = "Local match" if match else "Different result"
+            if trace["winner"] == candidate["index"] and step["sql"] == trace["sql"]:
+                if match != trace["correct"] or out.status != trace["status"]:
+                    raise ValueError("Saved result mismatch")
+                trace["rows"] = out.rows
+    if "rows" not in trace:
+        raise ValueError("Missing selected query")
+    trace.update(model=meta["model"], dataset=meta["dataset"])
+    return trace
+
+
 def comparison(runs):
     if not runs:
         return ""
@@ -55,10 +92,12 @@ def render(trace, runs=()):
     candidates = []
     for item in trace["candidates"]:
         history = item["history"]
-        steps = "".join(
-            f"""<b>{h(step["status"])}</b><pre>{h(step["sql"])}</pre><p class="error">{h(step["error"])}</p>"""
-            for step in history
-        )
+        steps = ""
+        for i, step in enumerate(history):
+            title = f"Repair {i}" if i else "Initial query"
+            verdict = " · " + h(step["verdict"]) if "verdict" in step else ""
+            steps += f"""<b>{title} · {h(step["status"])}{verdict}</b>
+            <pre>{h(step["sql"])}</pre><p class="error">{h(step["error"])}</p>"""
         label = "Selected" if trace["winner"] == item["index"] else "Candidate"
         candidates.append(f"""<details><summary>{label} #{int(item["index"]) + 1}
             <span>{quantity(len(history) - 1, "repair")} &nbsp; / &nbsp; {quantity(item["votes"], "vote")}</span></summary>{steps}</details>""")
@@ -66,6 +105,12 @@ def render(trace, runs=()):
     result = json.dumps(trace["rows"][:10], ensure_ascii=False)
     if len(trace["rows"]) == 1 and len(trace["rows"][0]) == 1:
         result = str(trace["rows"][0][0])
+    tag = "SAVED QUERY"
+    if "dataset" in trace and "index" in trace:
+        tag = f"{h(trace['dataset'].upper())} · #{int(trace['index'])} · {h(trace['db'])}"
+    evidence = f"<p>{h(trace['evidence'])}</p>" if trace.get("evidence") else ""
+    if not values:
+        values = '<tr><td colspan="3">No matched values</td></tr>'
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -84,9 +129,10 @@ def render(trace, runs=()):
     th{{font-size:13px;color:#4d6366}}summary{{padding:13px 0;cursor:pointer;font-weight:600}}details{{border-top:1px solid #d4deda}}
     summary span,small{{color:#4f696c}}.error{{color:#984025}}footer{{padding:24px 0 50px}}meter{{width:74px;vertical-align:middle}}
     @media(max-width:760px){{.split{{display:block}}nav span,summary span{{display:block;float:none}}}}
-    </style><header><article><nav>SLICE-SQL &nbsp; / &nbsp; SAVED QUERY <span>{h(trace["model"])}</span></nav>
+    header p{{color:#d9ebe8}}strong{{word-break:break-word}}
+    </style><header><article><nav>SLICE-SQL &nbsp; / &nbsp; {tag} <span>{h(trace["model"])}</span></nav>
     <h1>{h(trace["question"])}</h1><strong>{h(result)}</strong> &nbsp; {h(trace["status"])} &nbsp; · &nbsp; {quantity(len(trace["rows"]), "row")}, up to 10 shown
-    </article></header><main><div class="split">
+    {evidence}</article></header><main><div class="split">
     <section><h2>A. Selected schema</h2>{columns}{joins}</section>
     <section><h2>B. Matched values</h2><div class="scroll"><table><tr><th>Question</th><th>Column</th><th>Value</th></tr>
     {values}</table></div></section></div>
@@ -99,10 +145,21 @@ def render(trace, runs=()):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("trace", type=Path)
+    p.add_argument(
+        "--index", type=int, help="Zero-based dataset index when trace is a run directory"
+    )
+    p.add_argument("--questions", type=Path)
+    p.add_argument("--db-root", type=Path)
     p.add_argument("--runs", nargs="*", type=Path, default=[])
     p.add_argument("--output", type=Path, default=Path("results/demo.html"))
     args = p.parse_args()
-    html = render(load(args.trace), args.runs)
+    if args.trace.is_dir():
+        if args.index is None or not args.questions or not args.db_root:
+            p.error("A run directory requires --index, --questions and --db-root")
+        trace = evaluation_trace(args.trace, args.index, args.questions, args.db_root)
+    else:
+        trace = load(args.trace)
+    html = render(trace, args.runs)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(html, encoding="utf8")
     print(args.output.resolve())

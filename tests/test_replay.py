@@ -77,3 +77,17 @@ def test_replay_rejects_changed_questions_and_outcomes(db, tmp_path, monkeypatch
     questions.write_text("[]")
     with pytest.raises(ValueError, match="questions"):
         replay(run, questions, tmp_path)
+
+
+def test_render_evaluation_checks_every_attempt_without_model(db, tmp_path, monkeypatch):
+    from slice_sql.report import evaluation_trace, render
+
+    run, questions = save_run(db, tmp_path, monkeypatch)
+    trace = evaluation_trace(run, 0, questions, tmp_path)
+    assert trace["rows"] == [("Alice",)]
+    html = render(trace)
+    assert "Local match" in html and "Different result" in html
+    assert "SCHEMA" in html and "Repair 1" in html
+    assert "Alice" in html and "Selected #1" in html
+    with pytest.raises(ValueError, match="sample"):
+        evaluation_trace(run, 1, questions, tmp_path)
