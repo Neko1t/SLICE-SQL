@@ -1,0 +1,147 @@
+"""Build a local, self-contained study report with expandable SQL comparisons."""
+
+import argparse
+from pathlib import Path
+
+from .report import h, load
+from .study import RUNS, collect, summarize
+
+STYLE = """
+:root {color-scheme:light; --ink:#153638; --muted:#50686a; --green:#00664f; --rule:#d7e0dc}
+*{box-sizing:border-box}body{margin:0;background:#f8f9f6;color:var(--ink);
+font:16px/1.65 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#103638;color:white;padding:38px 0}
+main,article{margin:auto;width:min(1090px,92%)}
+nav,small,caption{font:600 13px/1.6 Consolas,monospace;letter-spacing:.04em}
+nav{color:#a5e1c7}a{color:inherit;text-underline-offset:4px}
+h1{font-size:clamp(25px,4vw,40px);line-height:1.2;margin:24px 0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+strong{font-size:clamp(22px,3vw,37px);color:#aff1ce;display:block;line-height:1.35}
+section{padding:24px 0;border-bottom:1px solid var(--rule)}
+h2,h3{margin:0 0 12px}h2{font-size:23px}h3{font-size:17px}
+p{margin:10px 0;color:var(--muted)}.note{font-size:14px}
+.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{text-align:right;padding:9px 12px;border-bottom:1px solid var(--rule)}
+th:first-child,td:first-child{text-align:left}th{font-size:14px;color:var(--muted)}
+.final{background:#e5f2e9;font-weight:600}meter{width:66px;vertical-align:middle;margin-right:12px}
+summary{cursor:pointer;color:var(--green);font-weight:600;padding:11px 0}
+details{border-top:1px solid var(--rule)}details details{margin:0 0 6px 13px}
+details details summary{color:var(--ink);font-weight:500;overflow-wrap:anywhere}
+.fail{color:#973e2e}.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+pre{font:14px/1.55 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;
+margin:6px 0 17px;background:#e9eeeb;border-radius:5px;padding:14px}
+footer{padding:24px 0 42px;color:var(--muted);font-size:14px}
+@media(max-width:700px){.grid,.pair{grid-template-columns:1fr}.grid{gap:12px}
+strong{display:inline-block;margin-right:14px}header{padding:25px 0}th,td{padding:8px}}
+"""
+
+
+def _table(stats):
+    size = stats["scored"]
+    rows = []
+    for p in RUNS:
+        r = stats["profiles"][p]
+        ex = r["local_ex"]
+        tokens = "—" if r["mean_tokens"] is None else f"{r['mean_tokens']:,.0f}"
+        css = "final" if p == "full" else ""
+        rows.append(f"""<tr class="{css}"><td>{p.upper()}</td><td>{round(ex * size)} / {size}</td>
+        <td><meter value="{ex}" min="0" max="1"></meter>{ex:.1%}</td>
+        <td>{r["upstream_ex"]:.1%}</td><td>{r["valid_rate"]:.1%}</td>
+        <td>{tokens}</td><td>{r["mean_seconds"]:.2f} s</td></tr>""")
+    return f"""<div class="scroll"><table><thead><tr><th>方案</th><th>本地答对</th><th>本地 EX</th>
+    <th>上游单库 EX</th><th>可执行率</th><th>Token / 题</th><th>耗时 / 题</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody></table></div>"""
+
+
+def _effect(stats):
+    e = stats["full_vs_b1"]
+    low, high = [100 * x for x in e["ci95"]]
+    return f"""<p>相对 B1，完整流程新增答对 {e["gains"]} 题，另有 {e["losses"]} 题由对变错。
+    本地 EX 相差 {100 * e["difference"]:+.1f} 个百分点，95% 配对置信区间为 [{low:.1f}, {high:.1f}]，
+    McNemar 双侧精确检验 p = {e["pvalue"]:.3f}。</p>"""
+
+
+def _replay(groups):
+    names = ["no_c", "repair_only", "vote_only", "full", "any_final"]
+    rows = []
+    for name, stats in groups:
+        cells = "".join(f"<td>{stats['replay'][p]:.1%}</td>" for p in names)
+        rows.append(f"<tr><td>{name}</td>{cells}<td>{stats['missed_final']}</td></tr>")
+    return f"""<section><h2>执行反馈改变了哪些答案</h2>
+    <p>固定同一批候选 SQL 重新评分。第一列取初始首条，随后分别检查修复首条、原候选投票和修复后投票。</p>
+    <div class="scroll"><table><thead><tr><th>样本</th><th>初始首条</th><th>仅修复</th>
+    <th>仅投票</th><th>完整流程</th><th>候选含正确答案</th><th>有正确答案却未选中</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody></table></div>
+    <p class="note">最后两列依据标准答案检查修复后的候选集合，仅用于离线诊断。回放复用原生成结果，没有重新采样。</p></section>"""
+
+
+def _case(folder, row):
+    i = row["index"]
+    sql = []
+    for p in ("b1", "full"):
+        trace = load(folder / p / "traces" / f"{i:06}.json")
+        if trace["index"] != i or trace["correct"] != row[p]:
+            raise ValueError("Mismatched case in report")
+        label = "答对" if row[p] else "答错"
+        css = "" if row[p] else "fail"
+        sql.append(f"""<div><small class="{css}">{p.upper()} · {label} · {h(trace["status"])}</small>
+            <pre>{h(trace["sql"])}</pre></div>""")
+    return f"""<details><summary><small>{row["dataset"].upper()} #{i} · {h(trace["db"])}</small>
+    &nbsp;{h(trace["question"])}</summary><div class="pair">{"".join(sql)}</div></details>"""
+
+
+def render(folders):
+    items = collect(folders)
+    pooled = summarize(items)
+    roots = {load(path / "full" / "manifest.json")["dataset"]: path for path in folders}
+    if len(roots) != len(folders):
+        raise ValueError("Use one matrix per dataset")
+    groups = [(ds.upper(), summarize([r for r in items if r["dataset"] == ds])) for ds in roots]
+    sections = "".join(
+        f"<section><h2>{ds} · {s['total']} 题</h2>{_table(s)}{_effect(s)}</section>"
+        for ds, s in groups
+    )
+    changes = []
+    for before, after, label in [
+        (True, False, "由对变错"),
+        (False, True, "新增答对"),
+        (False, False, "两组都错"),
+        (True, True, "两组都对"),
+    ]:
+        cases = [
+            _case(roots[r["dataset"]], r) for r in items if r["b1"] is before and r["full"] is after
+        ]
+        changes.append(
+            f"<details><summary>{label} · {len(cases)} 题</summary>{''.join(cases)}</details>"
+        )
+    stats = pooled["profiles"]
+    delta = pooled["full_vs_b1"]["difference"] * 100
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+    <title>SLICE-SQL · 配对实验</title><style>{STYLE}</style>
+    <header><article><nav>SLICE-SQL &nbsp; / &nbsp; {" + ".join(roots).upper()} &nbsp; / &nbsp;
+    <a href="#cases">查看逐题对比 ↓</a></nav>
+    <h1>加入检索、修复和投票后，答对了多少题？</h1>
+    <div class="grid"><div><strong>{pooled["scored"]} / {pooled["total"]}</strong>共同评分题数</div>
+    <div><strong>{stats["full"]["local_ex"]:.1%}</strong>完整流程本地 EX</div>
+    <div><strong>{delta:+.1f}</strong>相对 B1 的百分点变化</div></div></article></header>
+    <main><section><h2>按题合并</h2><p>B0 直接生成 SQL。B1 增加训练示例。Full 再加入结构和值检索、执行修复与投票。</p>
+    {_table(pooled)}{_effect(pooled)}
+    <p class="note">EX 衡量执行结果与标准答案是否一致。表内耗时只计算在线阶段，Token 包含所有模型调用的输入和输出。
+    本地和上游均在原始数据库上比较，样本结果不能代表整个验证集。</p></section>
+    {sections}{_replay([*groups, ("合并", pooled)])}
+    <section id="cases"><h2>B1 与完整流程逐题对比</h2><p>按本地评分分组，点开问题可并排查看最终 SQL。题号从 0 开始。</p>
+    {"".join(changes)}</section>
+    <footer>SLICE-SQL · 离线报告含验证题和模型生成的 SQL，仅供本地复盘。</footer></main></html>"""
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folders", type=Path, nargs="+")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    page = render(args.folders)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(page, encoding="utf8")
+    print(args.output.resolve())
