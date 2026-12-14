@@ -1,6 +1,7 @@
 """CLI for offline indexing and traced question answering."""
 
 import argparse
+import csv
 import json
 import os
 import sqlite3
@@ -39,9 +40,10 @@ def write_json(path, data):
 def parser():
     p = argparse.ArgumentParser(description="SLICE-SQL on SQLite", allow_abbrev=False)
     p.add_argument(
-        "command", choices=["ask", "prepare", "eval", "compare"], default="ask", nargs="?"
+        "command", choices=["ask", "prepare", "eval", "compare", "matrix"], default="ask", nargs="?"
     )
     p.add_argument("--runs", type=Path, nargs="+")
+    p.add_argument("--profiles", nargs="+", default=["b1", "full", "no_a", "no_b", "no_c"])
     p.add_argument("--questions", type=Path)
     p.add_argument("--db-root", type=Path)
     p.add_argument("--take", type=int)
@@ -71,7 +73,7 @@ def parser():
     return p
 
 
-def build(args, http):
+def build(args, http, shared=None):
     extra = yaml.safe_load(args.config.read_text(encoding="utf8")) if args.config else {}
     for k in ("seed", "candidates"):
         if getattr(args, k) is not None:
@@ -82,7 +84,13 @@ def build(args, http):
     train = args.train
     if not args.db and args.command == "ask" and not train:
         train = EXAMPLES / "train.json"
-    pool = ExamplePool.load(train) if cfg.few_shot and train else None
+    if shared is None:
+        shared = {}
+    if cfg.few_shot and train and "pool" not in shared:
+        shared["pool"] = ExamplePool.load(train)
+    pool = shared.get("pool") if cfg.few_shot else None
+    if args.embedding and (cfg.linking or cfg.values) and "encoder" not in shared:
+        shared["encoder"] = make_encoder(args.embedding)
     meta = (
         {d["db_id"]: d for d in json.loads(args.tables.read_text(encoding="utf8"))}
         if args.tables
@@ -99,7 +107,7 @@ def build(args, http):
         pool,
         args.cache / "index",
         dataset=args.dataset,
-        encoder=make_encoder(args.embedding),
+        encoder=shared.get("encoder"),
         metadata=meta,
     )
 
@@ -123,6 +131,36 @@ def display(trace):
     )
 
 
+def matrix(args, http):
+    from .evaluation import evaluate
+    from .metrics import compare
+
+    if not args.output or len(set(args.profiles)) != len(args.profiles):
+        raise ValueError("Choose a matrix output directory and distinct profiles")
+    if args.candidates is not None or args.config:
+        raise ValueError("Use individual eval runs for custom overrides")
+    shared = {}
+    folders = []
+    for name in args.profiles:
+        cfg = settings(name)
+        if cfg.few_shot and not args.train:
+            raise ValueError("Provide --train for few-shot profiles")
+    for name in args.profiles:
+        folder = args.output / name
+        options = argparse.Namespace(**(vars(args) | {"profile": name, "output": folder}))
+        if not (settings(name).linking or settings(name).values):
+            options.embedding = None
+        evaluate(build(options, http, shared), options)
+        folders.append(folder)
+    rows = compare(folders)
+    write_json(args.output / "comparison.json", rows)
+    with (args.output / "comparison.csv").open("w", encoding="utf8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in rows for k in row)))
+        writer.writeheader()
+        writer.writerows(rows)
+    return 0
+
+
 def run(args):
     if args.command == "compare":
         from .metrics import compare
@@ -135,6 +173,8 @@ def run(args):
             write_json(args.output, rows)
         return 0
     with httpx.Client(timeout=180, trust_env=False) as http:
+        if args.command == "matrix":
+            return matrix(args, http)
         pipe = build(args, http)
         if args.command == "eval":
             from .evaluation import evaluate

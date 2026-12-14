@@ -87,6 +87,20 @@ def compare(directories):
         if set(results) != set(meta["ids"]):
             raise ValueError("Incomplete run")
         row = {"model": meta["model"], "profile": meta["profile"], "run": folder.name}
+        metrics = json.loads((folder / "metrics.json").read_text(encoding="utf8"))
+        row.update(
+            {
+                key: metrics[key]
+                for key in (
+                    "total",
+                    "unscored",
+                    "local_ex",
+                    "valid_rate",
+                    "mean_tokens",
+                    "mean_seconds",
+                )
+            }
+        )
         if rows:
             common = [i for i in results if baseline[i] and results[i]]
             row.update(
