@@ -36,7 +36,10 @@ def _matrix(folder):
     records = [{"dataset": dataset, "index": int(i)} for i in ids]
     for p in RUNS:
         run = folder / p
-        upstream = load(run / "upstream.json")
+        upstream_file = run / "upstream.json"
+        if dataset == "bird" and not upstream_file.exists():
+            upstream_file = run / "upstream_ex.json"
+        upstream = load(upstream_file)
         if upstream["dataset"] != dataset:
             raise ValueError("Wrong upstream dataset")
         _aligned(upstream["cases"], ids, "upstream")

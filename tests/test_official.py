@@ -20,6 +20,28 @@ def test_modified_external_tool_rejected(tmp_path):
         load_tool(tmp_path, "parse.py", False)
 
 
+def test_bird_ex_only_skips_timing_and_keeps_existing_ves(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from slice_sql import official
+
+    (tmp_path / "manifest.json").write_text('{"dataset":"bird","ids":[5,9]}')
+    (tmp_path / "upstream.json").write_text('{"iterations":100}')
+    rows = [(i, "db", "SELECT 1", "SELECT 1") for i in (5, 9)]
+    monkeypatch.setattr(official, "pairs", lambda *args: rows)
+
+    def load(folder, filename, fetch):
+        assert filename == "evaluation.py"
+        return SimpleNamespace(execute_model=lambda pred, gold, db, i, timeout: {"res": int(i == 5)})
+
+    monkeypatch.setattr(official, "load_tool", load)
+    report = official.score(tmp_path, tmp_path, ex_only=True)
+    assert report["ex"] == 0.5 and report["iterations"] == 0 and report["ves_percent"] is None
+    assert report["cases"] == [{"index": 5, "match": 1}, {"index": 9, "match": 0}]
+    assert (tmp_path / "upstream_ex.json").exists()
+    assert (tmp_path / "upstream.json").read_text() == '{"iterations":100}'
+
+
 @pytest.mark.parametrize("ratio,expected", [(1.0, 100), (0.0, None)])
 def test_bird_uses_high_resolution_timer_and_flags_missing_ves(
     tmp_path, monkeypatch, ratio, expected

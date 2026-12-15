@@ -82,3 +82,13 @@ def test_study_requires_the_same_examples_and_complete_upstream_scores(tmp_path)
     path.write_text(json.dumps(meta))
     with pytest.raises(ValueError, match="manifest"):
         collect([folder])
+
+
+def test_bird_ex_only_can_be_combined_before_timings_finish(tmp_path):
+    from slice_sql.study import collect
+
+    folder = matrix(tmp_path / "bird", "bird")
+    expected = collect([folder])
+    full = folder / "full"
+    (full / "upstream.json").rename(full / "upstream_ex.json")
+    assert collect([folder]) == expected

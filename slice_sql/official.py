@@ -68,7 +68,7 @@ def pairs(run, dataset, root):
         yield row["index"], str(path), row["sql"], sql
 
 
-def score(run, root, fetch=False, iterations=100):
+def score(run, root, fetch=False, iterations=100, *, ex_only=False):
     meta = json.loads((run / "manifest.json").read_text(encoding="utf8"))
     dataset = meta["dataset"]
     folder = Path(".local") / (dataset + "-tools")
@@ -78,13 +78,17 @@ def score(run, root, fetch=False, iterations=100):
     scores = []
     if dataset == "bird":
         ex = load_tool(folder, "evaluation.py", fetch)
-        ves = load_tool(folder, "evaluation_ves.py", fetch)
-        # Keep the pinned SQL timing loop, but avoid zero-length measurements
-        # from Windows' wall clock. Only this module sees the replacement.
-        ves.time = SimpleNamespace(time=perf_counter)
+        if not ex_only:
+            ves = load_tool(folder, "evaluation_ves.py", fetch)
+            # Keep the pinned SQL timing loop, but avoid zero-length measurements
+            # from Windows' wall clock. Only this module sees the replacement.
+            ves.time = SimpleNamespace(time=perf_counter)
         failed = []
         for i, db, pred, gold in rows:
             ok = ex.execute_model(pred, gold, db, i, 30)["res"]
+            if ex_only:
+                scores.append({"index": i, "match": ok})
+                continue
             ratio = ves.execute_model(pred, gold, db, i, iterations, 30)["time_ratio"] if ok else 0
             if ok and (ratio <= 0 or not isfinite(ratio)):
                 failed.append(i)
@@ -92,12 +96,15 @@ def score(run, root, fetch=False, iterations=100):
             else:
                 efficiency = sqrt(ratio)
             scores.append({"index": i, "match": ok, "efficiency": efficiency})
-        report = {
-            "ves_percent": None if failed else 100 * mean(r["efficiency"] for r in scores),
-            "ves_clock": "time.perf_counter",
-            "ves_failed_ids": failed,
-            "iterations": iterations,
-        }
+        if ex_only:
+            report = {"ves_percent": None, "iterations": 0}
+        else:
+            report = {
+                "ves_percent": None if failed else 100 * mean(r["efficiency"] for r in scores),
+                "ves_clock": "time.perf_counter",
+                "ves_failed_ids": failed,
+                "iterations": iterations,
+            }
     else:
         previous = sys.modules.get("parse")
         try:
@@ -121,7 +128,9 @@ def score(run, root, fetch=False, iterations=100):
     report.update(
         dataset=dataset, ex=mean(r["match"] for r in scores), count=len(scores), cases=scores
     )
-    (run / "upstream.json").write_text(json.dumps(report, indent=2), encoding="utf8")
+    # A quick EX check must never overwrite a completed timing experiment.
+    file = "upstream_ex.json" if dataset == "bird" and ex_only else "upstream.json"
+    (run / file).write_text(json.dumps(report, indent=2), encoding="utf8")
     return report
 
 
@@ -133,7 +142,17 @@ if __name__ == "__main__":
         "--fetch", action="store_true", help="Download missing, SHA256-pinned evaluator sources"
     )
     p.add_argument("--iterations", type=int, default=100)
+    p.add_argument(
+        "--ex-only",
+        action="store_true",
+        help="Skip BIRD efficiency timing and write upstream_ex.json separately",
+    )
     args = p.parse_args()
     if args.iterations < 2:
         p.error("VES requires repeated timings")
-    print(json.dumps(score(args.run, args.db_root, args.fetch, args.iterations), indent=2))
+    print(
+        json.dumps(
+            score(args.run, args.db_root, args.fetch, args.iterations, ex_only=args.ex_only),
+            indent=2,
+        )
+    )
