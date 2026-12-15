@@ -188,6 +188,8 @@ def evaluate(pipe, args):
         "profile": args.profile,
     }
     file = out / "manifest.json"
+    if args.max_inflight != 1:
+        manifest["max_inflight"] = args.max_inflight
     if args.local_model is not None:
         manifest["local_model"] = [
             str(args.local_model),

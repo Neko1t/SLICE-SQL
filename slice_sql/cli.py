@@ -5,7 +5,8 @@ import csv
 import json
 import os
 import sqlite3
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from time import perf_counter
@@ -37,6 +38,13 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding="utf8")
 
 
+def positive_int(value):
+    count = int(value)
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be positive")
+    return count
+
+
 def parser():
     p = argparse.ArgumentParser(description="SLICE-SQL on SQLite", allow_abbrev=False)
     p.add_argument(
@@ -63,6 +71,12 @@ def parser():
     p.add_argument("--seed", type=int)
     p.add_argument("--candidates", type=int)
     p.add_argument(
+        "--max-inflight",
+        type=positive_int,
+        default=1,
+        help="Maximum simultaneous model requests across all stages (default: 1)",
+    )
+    p.add_argument(
         "--embedding", help="Sentence Transformers model path or name, e.g. BAAI/bge-large-en-v1.5"
     )
     p.add_argument("--backend", choices=["openai", "ollama"], default="ollama")
@@ -73,7 +87,7 @@ def parser():
     return p
 
 
-def build(args, http, shared=None):
+def build(args, http, shared=None, *, request_pool=None):
     extra = yaml.safe_load(args.config.read_text(encoding="utf8")) if args.config else {}
     for k in ("seed", "candidates"):
         if getattr(args, k) is not None:
@@ -109,6 +123,7 @@ def build(args, http, shared=None):
         dataset=args.dataset,
         encoder=shared.get("encoder"),
         metadata=meta,
+        request_pool=request_pool,
     )
 
 
@@ -131,7 +146,7 @@ def display(trace):
     )
 
 
-def matrix(args, http):
+def matrix(args, http, request_pool):
     from .evaluation import evaluate
     from .metrics import compare
 
@@ -150,7 +165,7 @@ def matrix(args, http):
         options = argparse.Namespace(**(vars(args) | {"profile": name, "output": folder}))
         if not (settings(name).linking or settings(name).values):
             options.embedding = None
-        evaluate(build(options, http, shared), options)
+        evaluate(build(options, http, shared, request_pool=request_pool), options)
         folders.append(folder)
     rows = compare(folders)
     write_json(args.output / "comparison.json", rows)
@@ -172,10 +187,21 @@ def run(args):
         if args.output:
             write_json(args.output, rows)
         return 0
-    with httpx.Client(timeout=180, trust_env=False) as http:
+    limits = httpx.Limits(
+        max_connections=args.max_inflight, max_keepalive_connections=args.max_inflight
+    )
+    requests = (
+        ThreadPoolExecutor(args.max_inflight, thread_name_prefix="model")
+        if args.max_inflight > 1
+        else nullcontext()
+    )
+    with (
+        httpx.Client(timeout=180, trust_env=False, limits=limits) as http,
+        requests as request_pool,
+    ):
         if args.command == "matrix":
-            return matrix(args, http)
-        pipe = build(args, http)
+            return matrix(args, http, request_pool)
+        pipe = build(args, http, request_pool=request_pool)
         if args.command == "eval":
             from .evaluation import evaluate
 
@@ -192,6 +218,7 @@ def run(args):
         trace = pipe.run(Task(db, args.question, args.evidence))
         trace.update(
             model=args.model,
+            max_inflight=args.max_inflight,
             profile=args.profile,
             config=asdict(pipe.cfg),
             embedding=args.embedding,

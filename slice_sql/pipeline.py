@@ -68,11 +68,21 @@ def entities(text):
 
 class Pipeline:
     def __init__(
-        self, model, config, pool, cache, *, dataset="spider", encoder=None, metadata=None
+        self,
+        model,
+        config,
+        pool,
+        cache,
+        *,
+        dataset="spider",
+        encoder=None,
+        metadata=None,
+        request_pool=None,
     ):
         if config.few_shot and pool is None:
             raise ValueError("Few-shot profiles require a training pool")
         self.model = model
+        self.request_pool = request_pool
         self.cfg = config
         self.pool = pool
         self.cache = cache
@@ -105,18 +115,29 @@ class Pipeline:
         times = {"prepare": start - clock}
         calls = []
 
-        def ask(stage, message, temp=0, offset=0):
-            reply = self.model.ask(message, temperature=temp, seed=cfg.seed + offset)
-            calls.append(
-                {
-                    "stage": stage,
-                    "prompt": message,
-                    "temperature": temp,
-                    "seed": cfg.seed + offset,
-                    **asdict(reply),
-                }
-            )
-            return reply
+        def send(request):
+            message, temp, offset = request
+            return self.model.ask(message, temperature=temp, seed=cfg.seed + offset)
+
+        def ask_many(stage, requests):
+            # Only the question thread updates the trace. Executor.map preserves
+            # candidate indices for deduplication and tie-breaking, even on slow replies.
+            dispatch = self.request_pool.map if self.request_pool else map
+            replies = list(dispatch(send, requests))
+            for (message, temp, offset), reply in zip(requests, replies, strict=True):
+                calls.append(
+                    {
+                        "stage": stage,
+                        "prompt": message,
+                        "temperature": temp,
+                        "seed": cfg.seed + offset,
+                        **asdict(reply),
+                    }
+                )
+            return replies
+
+        def ask(stage, message):
+            return ask_many(stage, [(message, 0, 0)])[0]
 
         text = task.question + " " + task.evidence
         matches = []
@@ -158,12 +179,13 @@ class Pipeline:
             ranked = self.pool.rank(task.question, names, draft)
         times["examples"] = perf_counter() - mark
         mark = perf_counter()
-        replies = []
+        requests = []
         for i in range(cfg.candidates):
             offset = (self.shots * i) % len(ranked) if ranked else 0
             selected = (ranked[offset:] + ranked[:offset])[: self.shots]
             message = prompt(task, slim, selected, matches, joins)
-            replies.append(ask("generate", message, 0.7 if i else 0, i))
+            requests.append((message, 0.7 if i else 0, i))
+        replies = ask_many("generate", requests)
         times["generate"] = perf_counter() - mark
         mark = perf_counter()
 
