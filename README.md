@@ -54,6 +54,8 @@ data/
 
 ## 真实数据与消融实验
 
+在 GPU 服务器上可通过 [A800 运行说明](docs/a800.md) 复用本地模型。给 `eval` 或 `matrix` 加上 `--workers 8 --max-inflight 16` 后，最多同时处理 8 题，合计最多发出 16 个模型请求。单题 `ask` 也可用 `--max-inflight 5` 并发生成候选。默认仍按顺序运行，适用于本地单槽位演示。
+
 ```powershell
 python main.py prepare --db data/spider/database/concert_singer/concert_singer.sqlite
 python local_demo.py --db data/spider/database/concert_singer/concert_singer.sqlite --train data/spider/train.json --question "How many singers do we have?"
