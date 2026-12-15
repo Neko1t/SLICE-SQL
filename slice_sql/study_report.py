@@ -37,27 +37,27 @@ strong{display:inline-block;margin-right:14px}header{padding:25px 0}th,td{paddin
 
 
 def _table(stats):
-    size = stats["scored"]
+    size = stats["total"]
     rows = []
     for p in RUNS:
         r = stats["profiles"][p]
-        ex = r["local_ex"]
+        ex = r["upstream_ex"]
         tokens = "—" if r["mean_tokens"] is None else f"{r['mean_tokens']:,.0f}"
         css = "final" if p == "full" else ""
         rows.append(f"""<tr class="{css}"><td>{p.upper()}</td><td>{round(ex * size)} / {size}</td>
         <td><meter value="{ex}" min="0" max="1"></meter>{ex:.1%}</td>
-        <td>{r["upstream_ex"]:.1%}</td><td>{r["valid_rate"]:.1%}</td>
+        <td>{r["local_ex"]:.1%}</td><td>{r["valid_rate"]:.1%}</td>
         <td>{tokens}</td><td>{r["mean_seconds"]:.2f} s</td></tr>""")
-    return f"""<div class="scroll"><table><thead><tr><th>方案</th><th>本地答对</th><th>本地 EX</th>
-    <th>上游单库 EX</th><th>可执行率</th><th>Token / 题</th><th>耗时 / 题</th></tr></thead>
+    return f"""<div class="scroll"><table><thead><tr><th>方案</th><th>上游答对</th><th>上游单库 EX</th>
+    <th>本地 EX（{stats["scored"]} 题）</th><th>可执行率</th><th>Token / 题</th><th>在线延迟 / 题</th></tr></thead>
     <tbody>{"".join(rows)}</tbody></table></div>"""
 
 
 def _effect(stats):
-    e = stats["full_vs_b1"]
+    e = stats["upstream_full_vs_b1"]
     low, high = [100 * x for x in e["ci95"]]
     return f"""<p>相对 B1，完整流程新增答对 {e["gains"]} 题，另有 {e["losses"]} 题由对变错。
-    本地 EX 相差 {100 * e["difference"]:+.1f} 个百分点，95% 配对置信区间为 [{low:.1f}, {high:.1f}]，
+    上游单库 EX 相差 {100 * e["difference"]:+.1f} 个百分点，95% 配对置信区间为 [{low:.1f}, {high:.1f}]，
     McNemar 双侧精确检验 p = {e["pvalue"]:.3f}。</p>"""
 
 
@@ -66,9 +66,11 @@ def _replay(groups):
     rows = []
     for name, stats in groups:
         cells = "".join(f"<td>{stats['replay'][p]:.1%}</td>" for p in names)
-        rows.append(f"<tr><td>{name}</td>{cells}<td>{stats['missed_final']}</td></tr>")
+        rows.append(
+            f"<tr><td>{name} · {stats['scored']} 题</td>{cells}<td>{stats['missed_final']}</td></tr>"
+        )
     return f"""<section><h2>执行反馈改变了哪些答案</h2>
-    <p>固定同一批候选 SQL 重新评分。第一列取初始首条，随后分别检查修复首条、原候选投票和修复后投票。</p>
+    <p>在本地可评分的题目上，固定同一批候选 SQL，分别检查首条初稿、修复首条、初稿投票和修复后投票。</p>
     <div class="scroll"><table><thead><tr><th>样本</th><th>初始首条</th><th>仅修复</th>
     <th>仅投票</th><th>完整流程</th><th>候选含正确答案</th><th>有正确答案却未选中</th></tr></thead>
     <tbody>{"".join(rows)}</tbody></table></div>
@@ -82,8 +84,9 @@ def _case(folder, row):
         trace = load(folder / p / "traces" / f"{i:06}.json")
         if trace["index"] != i or trace["correct"] != row[p]:
             raise ValueError("Mismatched case in report")
-        label = "答对" if row[p] else "答错"
-        css = "" if row[p] else "fail"
+        ok = row[p + "_upstream"]
+        label = "答对" if ok else "答错"
+        css = "" if ok else "fail"
         sql.append(f"""<div><small class="{css}">{p.upper()} · {label} · {h(trace["status"])}</small>
             <pre>{h(trace["sql"])}</pre></div>""")
     return f"""<details><summary><small>{row["dataset"].upper()} #{i} · {h(trace["db"])}</small>
@@ -96,6 +99,7 @@ def render(folders):
     roots = {load(path / "full" / "manifest.json")["dataset"]: path for path in folders}
     if len(roots) != len(folders):
         raise ValueError("Use one matrix per dataset")
+    models = sorted({load(path / "full" / "manifest.json")["model"] for path in folders})
     groups = [(ds.upper(), summarize([r for r in items if r["dataset"] == ds])) for ds in roots]
     sections = "".join(
         f"<section><h2>{ds} · {s['total']} 题</h2>{_table(s)}{_effect(s)}</section>"
@@ -109,29 +113,32 @@ def render(folders):
         (True, True, "两组都对"),
     ]:
         cases = [
-            _case(roots[r["dataset"]], r) for r in items if r["b1"] is before and r["full"] is after
+            _case(roots[r["dataset"]], r)
+            for r in items
+            if bool(r["b1_upstream"]) == before and bool(r["full_upstream"]) == after
         ]
         changes.append(
             f"<details><summary>{label} · {len(cases)} 题</summary>{''.join(cases)}</details>"
         )
     stats = pooled["profiles"]
-    delta = pooled["full_vs_b1"]["difference"] * 100
+    delta = pooled["upstream_full_vs_b1"]["difference"] * 100
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
     <title>SLICE-SQL · 配对实验</title><style>{STYLE}</style>
     <header><article><nav>SLICE-SQL &nbsp; / &nbsp; {" + ".join(roots).upper()} &nbsp; / &nbsp;
-    <a href="#cases">查看逐题对比 ↓</a></nav>
+    {h(" + ".join(models))} &nbsp; / &nbsp; <a href="#cases">查看逐题对比 ↓</a></nav>
     <h1>加入检索、修复和投票后，答对了多少题？</h1>
-    <div class="grid"><div><strong>{pooled["scored"]} / {pooled["total"]}</strong>共同评分题数</div>
-    <div><strong>{stats["full"]["local_ex"]:.1%}</strong>完整流程本地 EX</div>
+    <div class="grid"><div><strong>{pooled["total"]:,}</strong>上游评分题数</div>
+    <div><strong>{stats["full"]["upstream_ex"]:.1%}</strong>完整流程上游单库 EX</div>
     <div><strong>{delta:+.1f}</strong>相对 B1 的百分点变化</div></div></article></header>
     <main><section><h2>按题合并</h2><p>B0 直接生成 SQL。B1 增加训练示例。Full 再加入结构和值检索、执行修复与投票。</p>
     {_table(pooled)}{_effect(pooled)}
-    <p class="note">EX 衡量执行结果与标准答案是否一致。表内耗时只计算在线阶段，Token 包含所有模型调用的输入和输出。
-    本地和上游均在原始数据库上比较，样本结果不能代表整个验证集。</p></section>
+    <p class="note">上游单库 EX 按本次全部题目统计，表示预测与标准 SQL 在原始数据库上执行结果一致的比例。
+    本地 EX 仅含三组都可评分的 {pooled["scored"]:,} 题。超出本地限制的预测按无效 SQL 导出。
+    并发时各题耗时会重叠，表内为单题延迟。Token 包含所有模型调用的输入和输出。</p></section>
     {sections}{_replay([*groups, ("合并", pooled)])}
-    <section id="cases"><h2>B1 与完整流程逐题对比</h2><p>按本地评分分组，点开问题可并排查看最终 SQL。题号从 0 开始。</p>
+    <section id="cases"><h2>B1 与完整流程逐题对比</h2><p>按上游单库评分分组，点开问题可并排查看最终 SQL。题号从 0 开始。</p>
     {"".join(changes)}</section>
     <footer>SLICE-SQL · 离线报告含验证题和模型生成的 SQL，仅供本地复盘。</footer></main></html>"""
 

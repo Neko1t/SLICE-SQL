@@ -92,3 +92,16 @@ def test_bird_ex_only_can_be_combined_before_timings_finish(tmp_path):
     full = folder / "full"
     (full / "upstream.json").rename(full / "upstream_ex.json")
     assert collect([folder]) == expected
+
+
+def test_upstream_comparisons_preserve_all_cases_when_local_gold_exceeds_limit(tmp_path):
+    from slice_sql.study import collect, summarize
+
+    rows = collect([matrix(tmp_path / "bird", "bird")])
+    rows[0].update(b0=None, b1=None, full=None, b0_upstream=0, b1_upstream=0)
+    stats = summarize(rows)
+    assert stats["total"] == 2 and stats["scored"] == 1
+    assert stats["profiles"]["full"]["upstream_ex"] == 0.5
+    assert stats["profiles"]["full"]["local_ex"] == 0
+    assert stats["upstream_full_vs_b0"]["gains"] == 1
+    assert stats["upstream_full_vs_b1"]["paired"] == 2

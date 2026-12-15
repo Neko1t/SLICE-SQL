@@ -29,3 +29,5 @@ def test_report_shows_paired_moves_and_escapes_data(tmp_path):
     assert "仅修复" in page and "仅投票" in page
     assert "<img" not in page and "&lt;img" in page and "a&lt;b" in page
     assert "Content-Security-Policy" in page
+    assert "新增答对 · 0 题" in page and "两组都对 · 1 题" in page
+    assert "完整流程上游单库 EX" in page

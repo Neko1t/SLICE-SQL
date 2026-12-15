@@ -105,6 +105,9 @@ def summarize(items):
         "upstream_full_vs_b1": paired(
             [r["b1_upstream"] for r in items], [r["full_upstream"] for r in items]
         ),
+        "upstream_full_vs_b0": paired(
+            [r["b0_upstream"] for r in items], [r["full_upstream"] for r in items]
+        ),
     }
 
 
