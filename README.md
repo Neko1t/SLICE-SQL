@@ -92,6 +92,12 @@ python -m slice_sql.official results/new-bird --db-root data/bird/dev_databases 
 python -m slice_sql.report results/my-demo.json --runs results/new-spider results/new-bird --output results/report.html
 ```
 
+## A800 全量验证集实验
+
+[完整实验报告与 P3 回放分析](docs/a800-results.md) · [A800 运行说明](docs/a800.md)
+
+三组使用同一份 Qwen3.5-9B，在 Spider 和 BIRD 的 2,568 道验证题上逐题对比。按上游原始单库执行准确率，B0 为 59.38%，B1 为 58.06%，Full 为 **65.54%**。正式预测用时 55 分 29 秒。以下本机小样本使用另一款模型，单独统计。
+
 ## 本机实测
 
 **[100 题对比报告](docs/pilot100.md)** · [逐题分数](docs/pilot100-scores.csv) · [复现步骤和演示](docs/pilot-runbook.md)
