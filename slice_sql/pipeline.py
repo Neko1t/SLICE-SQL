@@ -3,11 +3,12 @@
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from threading import Lock
 from time import perf_counter
 
 import yaml
 
-from .data import Task, schema
+from .data import Schema, Task, schema
 from .feedback import choose
 from .generation import prompt
 from .linking import Linker
@@ -66,6 +67,13 @@ def entities(text):
         return []
 
 
+@dataclass(frozen=True)
+class Prepared:
+    schema: Schema
+    linker: Linker | None
+    index: ValueIndex | None
+
+
 class Pipeline:
     def __init__(
         self,
@@ -89,28 +97,34 @@ class Pipeline:
         self.encoder = encoder
         self.metadata = metadata or {}
         self.shots = 3 if dataset == "bird" else 5
-        self.current = None
+        self._stamp = None
+        self._prepare_lock = Lock()
 
     def prepare(self, db):
-        # Reuse the current DB only, keeping memory bounded for grouped benchmarks.
-        stamp = (db, db.stat().st_mtime_ns)
-        if stamp == self.current:
-            return
-        self.schema = schema(db, self.metadata.get(db.stem))
-        if not self.schema.tables:
-            raise ValueError(f"No tables in {db}")
-        self.linker = (
-            Linker(db, self.schema, self.encoder, self.cfg.infer) if self.cfg.linking else None
-        )
-        self.index = (
-            ValueIndex(db, self.schema, self.cache, self.encoder) if self.cfg.values else None
-        )
-        self.current = stamp
+        # Build a cold index once. Each active question retains its own snapshot
+        # when the next database replaces the one-entry cache.
+        with self._prepare_lock:
+            stamp = (db, db.stat().st_mtime_ns)
+            if stamp != self._stamp:
+                s = schema(db, self.metadata.get(db.stem))
+                if not s.tables:
+                    raise ValueError(f"No tables in {db}")
+                self._current = Prepared(
+                    s,
+                    Linker(db, s, self.encoder, self.cfg.infer) if self.cfg.linking else None,
+                    ValueIndex(db, s, self.cache, self.encoder) if self.cfg.values else None,
+                )
+                self._stamp = stamp
+            return self._current
 
     def run(self, task: Task):
+        trace, _ = self.run_with_schema(task)
+        return trace
+
+    def run_with_schema(self, task: Task):
         cfg = self.cfg
         clock = perf_counter()
-        self.prepare(task.db)
+        prepared = self.prepare(task.db)
         start = perf_counter()
         times = {"prepare": start - clock}
         calls = []
@@ -141,7 +155,7 @@ class Pipeline:
 
         text = task.question + " " + task.evidence
         matches = []
-        if self.index:
+        if prepared.index:
             extra = []
             if cfg.extract_entities:
                 msg = (
@@ -149,12 +163,12 @@ class Pipeline:
                     + text
                 )
                 extra = entities(ask("entities", msg).text)
-            matches = self.index.search(text, extra)
+            matches = prepared.index.search(text, extra)
         times["values"] = perf_counter() - start
         mark = perf_counter()
-        slim, joins = self.schema, []
-        if self.linker:
-            slim, joins = self.linker.select(
+        slim, joins = prepared.schema, []
+        if prepared.linker:
+            slim, joins = prepared.linker.select(
                 text,
                 matches,
                 top_tables=cfg.top_tables,
@@ -192,7 +206,9 @@ class Pipeline:
         def repair(message):
             return ask("repair", message)
 
-        columns = "\n".join(f"{t}.{c}" for t, fields in self.schema.tables.items() for c in fields)
+        columns = "\n".join(
+            f"{t}.{c}" for t, fields in prepared.schema.tables.items() for c in fields
+        )
         winner, items = choose(
             task.db,
             replies,
@@ -213,13 +229,13 @@ class Pipeline:
                 else None
             )
 
-        return {
+        trace = {
             "question": task.question,
             "evidence": task.evidence,
             "db": task.db.stem,
             "schema": {t: list(cols) for t, cols in slim.tables.items()},
             "joins": joins,
-            "inferred": self.linker.inferred if self.linker else [],
+            "inferred": prepared.linker.inferred if prepared.linker else [],
             "matches": [asdict(m) for m in matches],
             "calls": calls,
             "timing": times,
@@ -242,3 +258,4 @@ class Pipeline:
             "ordered": winner.outcome.ordered,
             "rows": winner.outcome.rows,
         }
+        return trace, prepared.schema

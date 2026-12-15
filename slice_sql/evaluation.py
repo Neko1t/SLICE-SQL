@@ -4,10 +4,12 @@ import csv
 import json
 import random
 from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict
 from hashlib import sha256
 from itertools import islice
 from statistics import mean
+from time import perf_counter
 from urllib.parse import urlsplit
 
 import numpy as np
@@ -36,7 +38,7 @@ def _hash(path):
 
 
 def _record(pipe, case, dataset):
-    trace = pipe.run(case.task)
+    trace, schema = pipe.run_with_schema(case.task)
     rows = trace.pop("rows")
     ref = execute(case.task.db, case.gold, pipe.cfg.timeout, pipe.cfg.limit)
     valid = trace["status"] in VALID
@@ -49,7 +51,7 @@ def _record(pipe, case, dataset):
         correct=correct,
         gold_status=ref.status,
         returned_rows=len(rows),
-        retrieval=retrieval_scores(trace, case.gold, pipe.schema),
+        retrieval=retrieval_scores(trace, case.gold, schema),
     )
     return trace
 
@@ -146,6 +148,22 @@ def _export(out, dataset, cases, traces):
     return stats
 
 
+def _completed(process, cases, workers):
+    """Bound unfinished questions even if the first SQL query is slow or fails."""
+    if workers == 1:
+        yield from map(process, cases)
+        return
+    # Question workers may wait for model calls, so the two pools must be separate.
+    remaining = iter(sorted(cases, key=lambda case: case.db_id))
+    with ThreadPoolExecutor(workers, thread_name_prefix="question") as pool:
+        pending = {pool.submit(process, case) for case in islice(remaining, workers)}
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                yield future.result()
+            pending.update(pool.submit(process, case) for case in islice(remaining, len(done)))
+
+
 def evaluate(pipe, args):
     if not all((args.db_root, args.questions, args.output)):
         raise ValueError("eval requires --db-root, --questions and --output (directory)")
@@ -188,6 +206,8 @@ def evaluate(pipe, args):
         "profile": args.profile,
     }
     file = out / "manifest.json"
+    if args.workers != 1:
+        manifest["workers"] = args.workers
     if args.max_inflight != 1:
         manifest["max_inflight"] = args.max_inflight
     if args.local_model is not None:
@@ -201,17 +221,43 @@ def evaluate(pipe, args):
     if not file.exists() and any(folder.iterdir()):
         raise ValueError("Cannot resume traces with no manifest")
     _dump(file, manifest)
-    traces = []
-    for i, case in enumerate(cases):
+    traces = {}
+    missing = []
+    for case in cases:
         path = folder / f"{case.index:06}.json"
         if path.exists():
-            trace = json.loads(path.read_text(encoding="utf8"))
+            traces[case.index] = json.loads(path.read_text(encoding="utf8"))
         else:
-            trace = _record(pipe, case, args.dataset)
-            _dump(path, trace)
+            missing.append(case)
+    resumed = len(traces)
+    if resumed:
+        print(f"Resuming {resumed}/{len(cases)} saved traces", flush=True)
+
+    def process(case):
+        trace = _record(pipe, case, args.dataset)
+        # Persist before returning so in-flight successes survive a sibling's failure.
+        _dump(folder / f"{case.index:06}.json", trace)
+        return trace
+
+    start = perf_counter()
+    for trace in _completed(process, missing, args.workers):
+        traces[trace["index"]] = trace
         print(
-            f"{i + 1}/{len(cases)} {case.db_id} {trace['status']} local_match={trace['correct']}",
+            f"{len(traces)}/{len(cases)} #{trace['index']} {trace['db']} "
+            f"{trace['status']} local_match={trace['correct']}",
             flush=True,
         )
-        traces.append(trace)
-    print(json.dumps(_export(out, args.dataset, cases, traces), indent=2))
+    if missing:
+        elapsed = perf_counter() - start
+        timing = {
+            "workers": args.workers,
+            "max_inflight": args.max_inflight,
+            "resumed": resumed,
+            "new_cases": len(missing),
+            "wall_seconds": elapsed,
+            "cases_per_second": len(missing) / elapsed,
+        }
+        _dump(out / "run_timing.json", timing)
+        print(json.dumps(timing))
+    ordered = [traces[case.index] for case in cases]
+    print(json.dumps(_export(out, args.dataset, cases, ordered), indent=2))

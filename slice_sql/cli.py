@@ -71,10 +71,15 @@ def parser():
     p.add_argument("--seed", type=int)
     p.add_argument("--candidates", type=int)
     p.add_argument(
-        "--max-inflight",
+        "--workers",
         type=positive_int,
         default=1,
-        help="Maximum simultaneous model requests across all stages (default: 1)",
+        help="Simultaneous questions in eval and matrix (default: 1)",
+    )
+    p.add_argument(
+        "--max-inflight",
+        type=positive_int,
+        help="Maximum simultaneous model requests across all questions and stages (default: --workers)",
     )
     p.add_argument(
         "--embedding", help="Sentence Transformers model path or name, e.g. BAAI/bge-large-en-v1.5"
@@ -177,6 +182,10 @@ def matrix(args, http, request_pool):
 
 
 def run(args):
+    if args.workers != 1 and args.command not in ("eval", "matrix"):
+        raise ValueError("--workers applies to eval and matrix only")
+    if args.max_inflight is None:
+        args.max_inflight = args.workers
     if args.command == "compare":
         from .metrics import compare
 
@@ -192,7 +201,7 @@ def run(args):
     )
     requests = (
         ThreadPoolExecutor(args.max_inflight, thread_name_prefix="model")
-        if args.max_inflight > 1
+        if args.max_inflight > 1 or args.workers > 1
         else nullcontext()
     )
     with (
@@ -210,10 +219,10 @@ def run(args):
         db = args.db or school(args.cache)
         if args.command == "prepare":
             start = perf_counter()
-            pipe.prepare(db)
-            print(db, len(pipe.schema.tables), "tables", f"{perf_counter() - start:.2f}s")
-            if pipe.index:
-                print(pipe.index.file, pipe.index.file.stat().st_size, "bytes")
+            prepared = pipe.prepare(db)
+            print(db, len(prepared.schema.tables), "tables", f"{perf_counter() - start:.2f}s")
+            if prepared.index:
+                print(prepared.index.file, prepared.index.file.stat().st_size, "bytes")
             return 0
         trace = pipe.run(Task(db, args.question, args.evidence))
         trace.update(

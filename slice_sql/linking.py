@@ -2,6 +2,7 @@
 
 import re
 from contextlib import closing
+from threading import Lock
 
 import networkx as nx
 import numpy as np
@@ -66,9 +67,12 @@ def make_encoder(name):
     from sentence_transformers import SentenceTransformer
 
     model = SentenceTransformer(name, device="cpu")
+    # One CPU model is shared by all question workers and database preparation.
+    lock = Lock()
 
     def encode(texts):
-        return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
+        with lock:
+            return model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
 
     encode.cache_key = str(name)
     return encode
