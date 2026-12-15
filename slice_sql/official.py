@@ -4,6 +4,8 @@ import argparse
 import importlib.util
 import json
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from hashlib import sha256
 from math import isfinite, sqrt
 from pathlib import Path
@@ -68,34 +70,53 @@ def pairs(run, dataset, root):
         yield row["index"], str(path), row["sql"], sql
 
 
-def score(run, root, fetch=False, iterations=100, *, ex_only=False):
+def _bird_batch(rows, *, folder, iterations, ex_only, fetch=False):
+    # Workers load only the hash-pinned modules. Never pass live SQLite handles
+    # or dynamically imported modules between processes.
+    ex = load_tool(folder, "evaluation.py", fetch)
+    if not ex_only:
+        ves = load_tool(folder, "evaluation_ves.py", fetch)
+        # Keep the pinned SQL timing loop, but avoid zero-length measurements
+        # from Windows' wall clock. Only this module sees the replacement.
+        ves.time = SimpleNamespace(time=perf_counter)
+    scores = []
+    for i, db, pred, gold in rows:
+        ok = ex.execute_model(pred, gold, db, i, 30)["res"]
+        if ex_only:
+            scores.append({"index": i, "match": ok})
+            continue
+        ratio = ves.execute_model(pred, gold, db, i, iterations, 30)["time_ratio"] if ok else 0
+        if ok and (ratio <= 0 or not isfinite(ratio)):
+            efficiency = None
+        else:
+            efficiency = sqrt(ratio)
+        scores.append({"index": i, "match": ok, "efficiency": efficiency})
+    return scores
+
+
+def score(run, root, fetch=False, iterations=100, *, ex_only=False, workers=1):
     meta = json.loads((run / "manifest.json").read_text(encoding="utf8"))
     dataset = meta["dataset"]
+    if workers < 1 or (dataset != "bird" and workers != 1):
+        raise ValueError("Choose a positive worker count for BIRD only")
     folder = Path(".local") / (dataset + "-tools")
     rows = list(pairs(run, dataset, root))
     if [row[0] for row in rows] != meta["ids"]:
         raise ValueError("Prediction indices differ from run manifest")
     scores = []
     if dataset == "bird":
-        ex = load_tool(folder, "evaluation.py", fetch)
-        if not ex_only:
-            ves = load_tool(folder, "evaluation_ves.py", fetch)
-            # Keep the pinned SQL timing loop, but avoid zero-length measurements
-            # from Windows' wall clock. Only this module sees the replacement.
-            ves.time = SimpleNamespace(time=perf_counter)
-        failed = []
-        for i, db, pred, gold in rows:
-            ok = ex.execute_model(pred, gold, db, i, 30)["res"]
-            if ex_only:
-                scores.append({"index": i, "match": ok})
-                continue
-            ratio = ves.execute_model(pred, gold, db, i, iterations, 30)["time_ratio"] if ok else 0
-            if ok and (ratio <= 0 or not isfinite(ratio)):
-                failed.append(i)
-                efficiency = None
-            else:
-                efficiency = sqrt(ratio)
-            scores.append({"index": i, "match": ok, "efficiency": efficiency})
+        batch = partial(_bird_batch, folder=folder, iterations=iterations, ex_only=ex_only)
+        if workers == 1:
+            scores = batch(rows, fetch=fetch)
+        else:
+            # Fetch before starting children to avoid races on the script cache.
+            if fetch:
+                batch([], fetch=True)
+            groups = (rows[i : i + 8] for i in range(0, len(rows), 8))
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                for group in pool.map(batch, groups):
+                    scores.extend(group)
+        failed = [r["index"] for r in scores if not ex_only and r["efficiency"] is None]
         if ex_only:
             report = {"ves_percent": None, "iterations": 0}
         else:
@@ -105,6 +126,7 @@ def score(run, root, fetch=False, iterations=100, *, ex_only=False):
                 "ves_failed_ids": failed,
                 "iterations": iterations,
             }
+        report["workers"] = workers
     else:
         previous = sys.modules.get("parse")
         try:
@@ -142,6 +164,7 @@ if __name__ == "__main__":
         "--fetch", action="store_true", help="Download missing, SHA256-pinned evaluator sources"
     )
     p.add_argument("--iterations", type=int, default=100)
+    p.add_argument("--workers", type=int, default=1, help="CPU processes for BIRD scoring only")
     p.add_argument(
         "--ex-only",
         action="store_true",
@@ -152,7 +175,14 @@ if __name__ == "__main__":
         p.error("VES requires repeated timings")
     print(
         json.dumps(
-            score(args.run, args.db_root, args.fetch, args.iterations, ex_only=args.ex_only),
+            score(
+                args.run,
+                args.db_root,
+                args.fetch,
+                args.iterations,
+                ex_only=args.ex_only,
+                workers=args.workers,
+            ),
             indent=2,
         )
     )

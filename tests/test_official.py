@@ -42,6 +42,34 @@ def test_bird_ex_only_skips_timing_and_keeps_existing_ves(tmp_path, monkeypatch)
     assert (tmp_path / "upstream.json").read_text() == '{"iterations":100}'
 
 
+def test_parallel_bird_keeps_input_order_and_tracks_failed_timings(tmp_path, monkeypatch):
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from slice_sql import official
+
+    ids = list(range(19, 0, -1))
+    rows = [(i, "db", "SELECT 1", "SELECT 1") for i in ids]
+    (tmp_path / "manifest.json").write_text(json.dumps({"dataset": "bird", "ids": ids}))
+    monkeypatch.setattr(official, "pairs", lambda *args: rows)
+    monkeypatch.setattr(official, "ProcessPoolExecutor", ThreadPoolExecutor)
+
+    def load(folder, filename, fetch):
+        if "ves" in filename:
+            return SimpleNamespace(execute_model=lambda *a: {"time_ratio": int(a[3] != 11)})
+        return SimpleNamespace(execute_model=lambda *a: {"res": int(a[3] != 13)})
+
+    monkeypatch.setattr(official, "load_tool", load)
+    serial = official.score(tmp_path, tmp_path)
+    report = official.score(tmp_path, tmp_path, fetch=True, workers=3)
+    assert report == serial | {"workers": 3}
+    assert [c["index"] for c in report["cases"]] == ids
+    assert report["ves_failed_ids"] == [11] and report["ves_percent"] is None
+    with pytest.raises(ValueError):
+        official.score(tmp_path, tmp_path, workers=0)
+
+
 @pytest.mark.parametrize("ratio,expected", [(1.0, 100), (0.0, None)])
 def test_bird_uses_high_resolution_timer_and_flags_missing_ves(
     tmp_path, monkeypatch, ratio, expected
